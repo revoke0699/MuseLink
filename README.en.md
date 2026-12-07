@@ -227,7 +227,7 @@ docker compose logs muselink   # prints a one-time setup code on first start
 
 Open `http://127.0.0.1:18790/admin/`, set the administrator password with the setup code, then:
 
-1. Copy the gateway public key from Settings into `~/.ssh/authorized_keys` of a dedicated account on each server.
+1. Copy the gateway public key from the Hosts tab into `~/.ssh/authorized_keys` of a dedicated account on each server.
 2. Under Hosts, enter the address and account, fetch and verify the host fingerprint, save, and list the directories that may be accessed.
 3. Under Tokens, create a dedicated token per Muse, optionally limited to certain hosts and permissions; give Muse the endpoint `<gateway address>/agent/v1` and the token.
 4. Commands sent by Muse show up under Approvals: read-only commands run automatically, other commands need approval, and high-risk commands are confirmed one at a time.
