@@ -413,8 +413,9 @@ impl TokenStore {
             })
     }
 
-    /// 主机删除后收回限定到它的授权，避免同名新主机继承。
-    pub fn forget_host(&self, host: &str) -> Result<(), String> {
+    /// 主机删除后收回限定到它的授权，避免同名新主机继承；只剩这台主机的令牌随之吊销，
+    /// 因为空授权列表不是合法的存盘记录。返回吊销的令牌数。
+    pub fn forget_host(&self, host: &str) -> Result<usize, String> {
         let mut tokens = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = tokens.clone();
         let mut changed = false;
@@ -423,10 +424,18 @@ impl TokenStore {
                 changed |= hosts.remove(host);
             }
         }
+        let before = next.len();
+        next.retain(|t| {
+            t.record
+                .roots
+                .as_ref()
+                .is_none_or(|hosts| !hosts.is_empty())
+        });
+        let revoked = before - next.len();
         if changed {
             self.commit(&mut tokens, next)?;
         }
-        Ok(())
+        Ok(revoked)
     }
 
     pub fn create(&self, draft: TokenDraft) -> Result<(TokenView, String), String> {
@@ -653,6 +662,32 @@ mod tests {
         assert!(!store.verify("wrong"));
         let reopened = AdminStore::open(dir.join("admin.json")).unwrap();
         assert!(reopened.verify("correct horse battery"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn forgetting_a_host_keeps_the_token_store_loadable() {
+        let dir = std::env::temp_dir().join(format!("muselink-tokens-{}", token::generate()));
+        let path = dir.join("tokens.json");
+        let store = TokenStore::open(path.clone()).unwrap();
+        let draft = |hosts: Option<&[&str]>| TokenDraft {
+            note: String::new(),
+            scopes: AgentTokenScopes::default(),
+            hosts: hosts.map(|h| h.iter().map(|s| s.to_string()).collect()),
+            enabled: true,
+        };
+        store.create(draft(Some(&["web-1"]))).unwrap();
+        store.create(draft(Some(&["web-1", "db-1"]))).unwrap();
+        store.create(draft(None)).unwrap();
+        assert_eq!(store.forget_host("web-1").unwrap(), 1);
+        let reopened = TokenStore::open(path).unwrap();
+        let hosts: Vec<_> = reopened.list().into_iter().map(|t| t.hosts).collect();
+        assert_eq!(hosts.len(), 2);
+        assert!(
+            hosts
+                .iter()
+                .all(|h| h.as_ref().is_none_or(|h| h.iter().all(|x| x != "web-1")))
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

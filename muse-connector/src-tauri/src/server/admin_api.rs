@@ -465,15 +465,23 @@ async fn host_update(
 }
 
 async fn host_delete(State(gw): State<Gw>, Path(id): Path<String>) -> Response {
+    if gw.hosts.get(&id).is_none() {
+        return bad("host not found".into());
+    }
+    // 先收回令牌授权；失败则不删除主机，避免同名新主机被旧令牌继承。
+    let revoked = match gw.tokens.forget_host(&id) {
+        Ok(revoked) => revoked,
+        Err(e) => return bad(e),
+    };
     match gw.hosts.delete(&id) {
         Ok(()) => {
             gw.ssh.forget(&id).await;
             gw.jobs.drop_grants(None, Some(&id));
-            if let Err(e) = gw.tokens.forget_host(&id) {
-                gw.runtime_log("error", &format!("host {id} token cleanup failed: {e}"));
-            }
-            gw.runtime_log("info", &format!("host {id} removed"));
-            ok(json!({ "ok": true }))
+            gw.runtime_log(
+                "info",
+                &format!("host {id} removed; {revoked} token(s) limited to it revoked"),
+            );
+            ok(json!({ "ok": true, "revoked_tokens": revoked }))
         }
         Err(e) => bad(e),
     }
