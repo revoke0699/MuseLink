@@ -125,7 +125,12 @@ function HostDialog({ initial, existing, close, saved }: { initial: HostDraft; e
     event.preventDefault();
     setBusy("save");
     setError(null);
-    const body = { ...draft, key_path: draft.key_path?.trim() || null, roots: roots.split("\n").map(line => line.trim()).filter(Boolean) };
+    const body: HostDraft = {
+      id: draft.id, name: draft.name, address: draft.address, port: draft.port, user: draft.user,
+      key_path: draft.key_path?.trim() || null, host_key: draft.host_key,
+      roots: roots.split("\n").map(line => line.trim()).filter(Boolean),
+      enabled: draft.enabled, read_only: draft.read_only, exec_enabled: draft.exec_enabled,
+    };
     try {
       await api(existing ? "PUT" : "POST", existing ? `/hosts/${initial.id}` : "/hosts", body);
       toast.success(t("主机已保存"));
