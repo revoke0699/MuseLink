@@ -75,7 +75,7 @@ export default function Hosts({ overview, changed }: { overview: Overview | null
                 <Button size="sm" variant="outline" onClick={() => setEditing({ draft: { ...host }, existing: true })}><Pencil data-icon="inline-start" />{t("编辑")}</Button>
                 <Button size="sm" variant="outline" aria-label={t("删除主机 {0}", host.name)} onClick={() => confirm.ask(
                   t("删除主机 {0}？", host.name),
-                  t("删除后 Muse 无法再通过网关访问这台服务器，服务器上的文件不受影响。"),
+                  t("删除后 Muse 无法再通过网关访问这台服务器，只授权了这台主机的令牌会一并吊销；服务器上的文件不受影响。"),
                   t("删除主机"),
                   async () => { await api("DELETE", `/hosts/${host.id}`); toast.success(t("主机已删除")); await reload(); },
                 )}><Trash2 /></Button>
