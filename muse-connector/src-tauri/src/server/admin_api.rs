@@ -104,6 +104,11 @@ impl Sessions {
         }
     }
 
+    /// 验证通过后清掉该来源的输错记录，零散的输错不会跨多次成功登录累计成锁定。
+    fn success(&self, ip: IpAddr) {
+        self.lock().throttle.remove(&ip);
+    }
+
     fn create(&self) -> (String, String) {
         let mut state = self.lock();
         if state.sessions.len() >= MAX_SESSIONS
@@ -305,6 +310,7 @@ async fn setup(
         return fail(400, e);
     }
     gw.sessions.lock().setup_code = None;
+    gw.sessions.success(addr.ip());
     gw.runtime_log("info", "administrator password initialized");
     signed_in(&gw)
 }
@@ -336,6 +342,7 @@ async fn login(
         gw.runtime_log("warn", "administrator sign-in failed");
         return fail(401, "incorrect password");
     }
+    gw.sessions.success(addr.ip());
     gw.runtime_log("info", "administrator signed in");
     signed_in(&gw)
 }
@@ -650,4 +657,27 @@ async fn logs(State(gw): State<Gw>, Query(q): Query<LogsQuery>) -> Response {
     ok(json!(
         source.recent(q.after, q.limit.unwrap_or(200).clamp(1, 500))
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sign_in_throttle_is_per_address_and_resets_on_success() {
+        let sessions = Sessions::new(false);
+        let a: IpAddr = "10.0.0.1".parse().unwrap();
+        let b: IpAddr = "10.0.0.2".parse().unwrap();
+        for _ in 0..MAX_FAILURES - 1 {
+            sessions.failure(a);
+        }
+        sessions.success(a);
+        sessions.failure(a);
+        assert!(sessions.throttled(a).is_none());
+        for _ in 0..MAX_FAILURES {
+            sessions.failure(a);
+        }
+        assert!(sessions.throttled(a).is_some());
+        assert!(sessions.throttled(b).is_none());
+    }
 }
