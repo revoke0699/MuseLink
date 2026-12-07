@@ -110,6 +110,11 @@ jobs:
         env:
           NAME: ${{ steps.image.outputs.name }}
         run: |
+          # 只重跑失败任务时，先前成功架构的摘要可能已过期；缺一个就不更新标签。
+          if [ "$(ls | wc -l)" -ne 2 ]; then
+            echo "::error::expected 2 platform digests, found: $(ls | tr '\n' ' ')"
+            exit 1
+          fi
           docker buildx imagetools create \
             $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
             $(printf "$NAME@sha256:%s " *)
