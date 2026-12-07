@@ -1,0 +1,7 @@
+.git
+**/node_modules
+**/target
+muse-connector/dist
+muse-connector/dist-admin
+muse-connector/src-tauri/gen
+assets

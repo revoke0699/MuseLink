@@ -1,0 +1,29 @@
+# MuseLink server 示例：一个容器作为网关，通过 SSH 管理多台内网服务器。
+# 启动：docker compose up -d --build，然后打开 http://127.0.0.1:18790/admin/
+services:
+  muselink:
+    build: .
+    image: muselink-server
+    restart: unless-stopped
+    # 默认只绑定本机回环。对外访问请经 HTTPS 反向代理、Tailscale 或 Cloudflare Tunnel 转发到此端口。
+    ports:
+      - "127.0.0.1:18790:18790"
+    environment:
+      # 经 HTTPS 访问管理后台时设为 1，会话 Cookie 将带 Secure 属性。
+      MUSELINK_COOKIE_SECURE: "0"
+      # 可选：首次启动时直接设定管理员口令（至少 10 个字符）。
+      # 不设置时，容器日志会打印一次性初始化码，在网页上设定口令。
+      # MUSELINK_ADMIN_PASSWORD: ""
+    volumes:
+      # 主机清单、令牌哈希、管理员口令哈希、网关 SSH 密钥与日志。
+      - muselink-data:/data
+      # 可选：为个别主机使用自备私钥时只读挂载，文件需对 UID 10001 可读。
+      # - ./keys:/keys:ro
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  muselink-data:

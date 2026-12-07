@@ -216,6 +216,40 @@ pnpm -C muse-connector tauri build --bundles app --config '{"bundle":{"createUpd
 
 **제한 사항:** 샌드박스 명령 실행(`exec`)은 Windows 전용이며, macOS에서는 비활성화 상태로 유지되고 fail-closed로 동작합니다. 사전 빌드된 macOS 번들은 현재 임시(ad-hoc) 서명만 되어 있고 공증되지 않았으므로 브라우저에서 다운로드한 빌드를 처음 실행할 때 Gatekeeper 경고가 표시됩니다(위의 **다운로드 및 설치** 섹션에 안내된 2단계 절차를 따르거나 이 섹션의 명령으로 로컬에서 직접 빌드하세요).
 
+## Server 버전(컨테이너 게이트웨이)
+
+데스크톱 앱 외에 화면이 없는 `muselink-server`를 제공합니다. 내부망에서 컨테이너 하나를 게이트웨이로 실행하고 SSH로 여러 Linux 서버를 관리합니다. 호스트, 토큰, 승인, 로그는 모두 브라우저에서 다룹니다.
+
+```bash
+docker compose up -d --build
+docker compose logs muselink   # 처음 시작할 때 일회용 초기화 코드가 출력됩니다
+```
+
+`http://127.0.0.1:18790/admin/`을 열어 초기화 코드로 관리자 비밀번호를 설정한 뒤 다음 순서로 진행합니다.
+
+1. "설정"에서 게이트웨이 공개 키를 복사해 각 서버 전용 계정의 `~/.ssh/authorized_keys`에 추가합니다.
+2. "호스트"에서 주소와 계정을 입력하고, 호스트 지문을 가져와 확인한 뒤 저장하고, 접근을 허용할 디렉터리를 지정합니다.
+3. "토큰"에서 Muse마다 전용 토큰을 만듭니다. 사용할 수 있는 호스트와 권한을 제한할 수 있습니다. 접속 주소 `<게이트웨이 주소>/agent/v1`과 토큰을 Muse에 전달합니다.
+4. Muse가 보낸 명령은 "승인"에 표시됩니다. 읽기 전용 명령은 자동으로 실행되고, 그 밖의 명령은 승인이 필요하며, 고위험 명령은 매번 개별적으로 확인합니다.
+
+**설정:** `MUSELINK_LISTEN`(기본값 `0.0.0.0:18790`), `MUSELINK_DATA_DIR`(기본값 `/data`), `MUSELINK_WEB_DIR`, `MUSELINK_COOKIE_SECURE`(HTTPS로 접속할 때 `1`), `MUSELINK_ADMIN_PASSWORD`(선택 사항. 처음 시작할 때 비밀번호를 설정합니다). 데이터 볼륨에는 호스트 목록, 토큰 해시, 비밀번호 해시, 게이트웨이 키, 로그가 저장됩니다.
+
+**경계:**
+
+- 이미지에는 Tailscale이나 Cloudflare가 포함되어 있지 않으며 TLS도 제공하지 않습니다. 예제는 `127.0.0.1`에만 바인딩합니다. 외부에서는 HTTPS 리버스 프록시나 직접 구성한 터널을 거쳐 접속하세요.
+- 명령은 대상 호스트에서 해당 SSH 계정의 권한으로 실행되며 샌드박스가 없습니다. 허용 디렉터리는 파일 엔드포인트만 제한하고 명령은 제한하지 않습니다. root 대신 MuseLink 전용 제한 계정을 만들어 사용하세요.
+- 호스트 공개 키는 등록할 때 고정되며, 일치하지 않으면 연결을 거부합니다. 파일은 SFTP로 읽고 쓰며, 해석된 경로가 허용 디렉터리 안에 있어야 하고, 쓰기는 임시 파일에 저장한 뒤 이름을 바꿉니다.
+- 대상 호스트는 현재 Linux / POSIX 셸입니다.
+
+**Docker 없이 빌드:**
+
+```bash
+pnpm -C muse-connector install --frozen-lockfile
+pnpm -C muse-connector build:admin
+cargo build --manifest-path muse-connector/src-tauri/Cargo.toml --release --locked --no-default-features --features server --bin muselink-server
+MUSELINK_DATA_DIR=./data MUSELINK_WEB_DIR=muse-connector/dist-admin muse-connector/src-tauri/target/release/muselink-server
+```
+
 ## 커뮤니티
 
 이 프로젝트는 공유 및 논의가 이루어지는 [LINUX DO](https://linux.do/) 커뮤니티와 연결되어 있습니다. 공개 버그 제보, 호환성 피드백, 기능 제안은 GitHub Issues를 통해 환영합니다.

@@ -216,6 +216,40 @@ The app bundle is written to `muse-connector/src-tauri/target/release/bundle/mac
 
 **Limitation:** sandboxed command execution (`exec`) is Windows-only; on macOS it stays disabled and fails closed. Prebuilt macOS bundles are currently ad-hoc signed and not notarized, so browser-downloaded builds trigger Gatekeeper on first launch (follow the two-step instructions under **Download and install** above) or build locally from source using the commands here.
 
+## Server edition (container gateway)
+
+Besides the desktop app, MuseLink ships a headless `muselink-server`: run one container inside your network as a gateway and manage multiple Linux servers over SSH. Hosts, tokens, approvals, and logs are all handled in the browser.
+
+```bash
+docker compose up -d --build
+docker compose logs muselink   # prints a one-time setup code on first start
+```
+
+Open `http://127.0.0.1:18790/admin/`, set the administrator password with the setup code, then:
+
+1. Copy the gateway public key from Settings into `~/.ssh/authorized_keys` of a dedicated account on each server.
+2. Under Hosts, enter the address and account, fetch and verify the host fingerprint, save, and list the directories that may be accessed.
+3. Under Tokens, create a dedicated token per Muse, optionally limited to certain hosts and permissions; give Muse the endpoint `<gateway address>/agent/v1` and the token.
+4. Commands sent by Muse show up under Approvals: read-only commands run automatically, other commands need approval, and high-risk commands are confirmed one at a time.
+
+**Configuration:** `MUSELINK_LISTEN` (default `0.0.0.0:18790`), `MUSELINK_DATA_DIR` (default `/data`), `MUSELINK_WEB_DIR`, `MUSELINK_COOKIE_SECURE` (set to `1` when served over HTTPS), `MUSELINK_ADMIN_PASSWORD` (optional, sets the password on first start). The data volume holds the host list, token hashes, password hash, gateway key, and logs.
+
+**Boundaries:**
+
+- The image bundles neither Tailscale nor Cloudflare and does not terminate TLS. The example binds to `127.0.0.1` only; expose it through an HTTPS reverse proxy or your own tunnel.
+- Commands run on the target host with the privileges of that SSH account and are not sandboxed; allowed directories restrict the file endpoints only, not commands. Create a dedicated restricted account for MuseLink instead of using root.
+- The host public key is pinned when the host is registered, and a mismatch is refused. Files go through SFTP, resolved paths must stay inside the allowed directories, and writes land in a temporary file before being renamed.
+- Target hosts are currently Linux / POSIX shell.
+
+**Build without Docker:**
+
+```bash
+pnpm -C muse-connector install --frozen-lockfile
+pnpm -C muse-connector build:admin
+cargo build --manifest-path muse-connector/src-tauri/Cargo.toml --release --locked --no-default-features --features server --bin muselink-server
+MUSELINK_DATA_DIR=./data MUSELINK_WEB_DIR=muse-connector/dist-admin muse-connector/src-tauri/target/release/muselink-server
+```
+
 ## Community
 
 This project links to and recognizes the [LINUX DO](https://linux.do/) community, where it is shared and discussed. Public bug reports, compatibility feedback, and feature suggestions are welcome through GitHub Issues.

@@ -6,6 +6,13 @@
 
 ## [Unreleased]
 
+### 新增功能
+- **新增 Server 版（容器网关）**：在内网运行一个 `muselink-server` 容器，即可通过 SSH 管理多台 Linux 服务器，主机、令牌、审批和日志都在浏览器的管理后台里操作。
+  - 新增不依赖 Tauri 的 `muselink-server` 二进制（Cargo 特性 `server`，桌面版为默认特性 `desktop`）、`Dockerfile` 与 `docker-compose.yml`；容器以非 root 用户运行，配置通过 `MUSELINK_*` 环境变量提供。
+  - `/agent/v1` 新增 `GET /hosts`，文件与命令接口按 `host` 指定目标主机；文件经 SFTP 读写并校验解析后的路径仍在允许目录内，写入先落临时文件再重命名；主机公钥在登记时固定。
+  - 命令按 Linux shell 规则分级：只读命令自动执行，其余命令需在管理后台批准（可限时免审批），高风险命令每次单独确认；超时或取消时清理远端进程组。
+  - 管理后台 `/admin/` 使用口令登录（PBKDF2-HMAC-SHA256）、HttpOnly 会话 Cookie 与 CSRF 校验，首次启动通过容器日志中的一次性初始化码设定口令。
+
 ## [v0.5.6] - 2026-12-07
 
 ### 问题修复与体验优化

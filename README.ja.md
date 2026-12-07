@@ -216,6 +216,40 @@ pnpm -C muse-connector tauri build --bundles app --config '{"bundle":{"createUpd
 
 **制限：** サンドボックス付きコマンド実行（`exec`）は現在 Windows 専用です。macOS では無効のままフェイルクローズで動作します。また、配布済みの macOS ビルドは現在アドホック署名かつ未公証のため、ブラウザーからダウンロードした初回起動時に Gatekeeper にブロックされます（上の「ダウンロードとインストール」の手順で許可するか、このセクションの手順でローカルビルドをご利用ください）。
 
+## Server 版（コンテナゲートウェイ）
+
+デスクトップアプリに加えて、画面を持たない `muselink-server` を提供します。社内ネットワークでコンテナを 1 つゲートウェイとして動かし、SSH 経由で複数の Linux サーバーを管理します。ホスト、トークン、承認、ログはすべてブラウザで操作します。
+
+```bash
+docker compose up -d --build
+docker compose logs muselink   # 初回起動時に一度だけ使える初期化コードが表示されます
+```
+
+`http://127.0.0.1:18790/admin/` を開き、初期化コードで管理者パスワードを設定してから、次の手順で進めます。
+
+1. 「設定」でゲートウェイの公開鍵をコピーし、各サーバーの専用アカウントの `~/.ssh/authorized_keys` に追加します。
+2. 「ホスト」でアドレスとアカウントを入力し、ホストのフィンガープリントを取得して確認してから保存し、アクセスを許可するディレクトリを指定します。
+3. 「トークン」で Muse ごとに専用トークンを作成します。利用できるホストと権限を絞れます。接続先 `<ゲートウェイのアドレス>/agent/v1` とトークンを Muse に渡します。
+4. Muse から届いたコマンドは「承認」に表示されます。読み取り専用のコマンドは自動で実行され、それ以外は承認が必要で、高リスクのコマンドは毎回個別に確認します。
+
+**設定：** `MUSELINK_LISTEN`（既定 `0.0.0.0:18790`）、`MUSELINK_DATA_DIR`（既定 `/data`）、`MUSELINK_WEB_DIR`、`MUSELINK_COOKIE_SECURE`（HTTPS 経由で使う場合は `1`）、`MUSELINK_ADMIN_PASSWORD`（任意。初回起動時にパスワードを設定します）。データボリュームにはホスト一覧、トークンのハッシュ、パスワードのハッシュ、ゲートウェイの鍵、ログが保存されます。
+
+**境界：**
+
+- イメージには Tailscale も Cloudflare も含まれず、TLS も提供しません。サンプルは `127.0.0.1` のみにバインドします。外部からは HTTPS リバースプロキシまたは自前のトンネル経由で公開してください。
+- コマンドは対象ホスト上でその SSH アカウントの権限で実行され、サンドボックスはありません。許可ディレクトリが制限するのはファイル用エンドポイントだけで、コマンドは制限しません。root ではなく、MuseLink 専用の制限付きアカウントを用意してください。
+- ホストの公開鍵は登録時に固定され、一致しない場合は接続を拒否します。ファイルは SFTP 経由で読み書きし、解決後のパスが許可ディレクトリ内にあることを確認し、書き込みは一時ファイルに保存してからリネームします。
+- 対象ホストは現在 Linux / POSIX シェルです。
+
+**Docker を使わずにビルド：**
+
+```bash
+pnpm -C muse-connector install --frozen-lockfile
+pnpm -C muse-connector build:admin
+cargo build --manifest-path muse-connector/src-tauri/Cargo.toml --release --locked --no-default-features --features server --bin muselink-server
+MUSELINK_DATA_DIR=./data MUSELINK_WEB_DIR=muse-connector/dist-admin muse-connector/src-tauri/target/release/muselink-server
+```
+
 ## コミュニティ
 
 本プロジェクトは [LINUX DO](https://linux.do/) コミュニティと連携・紹介されています。公開可能な不具合報告、互換性フィードバック、機能提案は GitHub Issues から歓迎しています。

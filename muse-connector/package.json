@@ -15,6 +15,7 @@
     "dev": "vite",
     "build": "node scripts/check-en-purity.mjs && tsc && vite build",
     "check:en": "node scripts/check-en-purity.mjs",
+    "build:admin": "node scripts/check-en-purity.mjs && tsc && vite build --config vite.admin.config.ts",
     "preview": "vite preview",
     "tauri": "tauri"
   },

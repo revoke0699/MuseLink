@@ -216,6 +216,40 @@ pnpm -C muse-connector tauri build --bundles app --config '{"bundle":{"createUpd
 
 **限制：** 沙箱命令执行（`exec`）目前仅支持 Windows；在 macOS 上保持关闭并以失败收口。macOS 预构建包目前未签名、未公证，从浏览器下载后首次打开会被 Gatekeeper 拦截（请按上方「下载与安装」中的两步指引放行），也可直接按本节步骤本地从源码构建。
 
+## Server 版（容器网关）
+
+除桌面应用外，MuseLink 还提供无界面的 `muselink-server`：在内网跑一个容器作为网关，通过 SSH 管理多台 Linux 服务器，主机、令牌、审批和日志都在浏览器里操作。
+
+```bash
+docker compose up -d --build
+docker compose logs muselink   # 首次启动会打印一次性初始化码
+```
+
+打开 `http://127.0.0.1:18790/admin/`，用初始化码设定管理员口令，然后：
+
+1. 在「设置」复制网关公钥，加入每台服务器上专用账户的 `~/.ssh/authorized_keys`。
+2. 在「主机」填写地址和账户，读取并核对主机指纹后保存，再填写允许访问的目录。
+3. 在「令牌」为每个 Muse 创建专用令牌，可限定主机和权限；把接入地址 `<网关地址>/agent/v1` 和令牌交给 Muse。
+4. Muse 发来的命令出现在「审批」中：只读命令自动执行，其余命令需要批准，高风险命令每次单独确认。
+
+**配置：** `MUSELINK_LISTEN`（默认 `0.0.0.0:18790`）、`MUSELINK_DATA_DIR`（默认 `/data`）、`MUSELINK_WEB_DIR`、`MUSELINK_COOKIE_SECURE`（经 HTTPS 访问时设为 `1`）、`MUSELINK_ADMIN_PASSWORD`（可选，首次启动时直接设定口令）。数据卷保存主机清单、令牌哈希、口令哈希、网关密钥和日志。
+
+**边界：**
+
+- 镜像不内置 Tailscale 或 Cloudflare，也不提供 TLS。示例只绑定 `127.0.0.1`；对外访问请经 HTTPS 反向代理或自有隧道转发。
+- 命令以该 SSH 账户的权限在目标主机上执行，没有沙箱；「允许访问的目录」只约束文件接口，不约束命令。请为 MuseLink 单独建受限账户，不要使用 root。
+- 主机公钥在登记时固定，之后不一致即拒绝连接。文件经 SFTP 读写，路径解析后必须仍在允许目录内，写入先落临时文件再重命名。
+- 目标主机目前面向 Linux / POSIX shell。
+
+**不使用 Docker 构建：**
+
+```bash
+pnpm -C muse-connector install --frozen-lockfile
+pnpm -C muse-connector build:admin
+cargo build --manifest-path muse-connector/src-tauri/Cargo.toml --release --locked --no-default-features --features server --bin muselink-server
+MUSELINK_DATA_DIR=./data MUSELINK_WEB_DIR=muse-connector/dist-admin muse-connector/src-tauri/target/release/muselink-server
+```
+
 ## 社区
 
 本项目链接认可 [LINUX DO](https://linux.do/) 社区，并在社区分享与交流。欢迎通过 GitHub Issues 提交可公开的问题、兼容性反馈和功能建议。

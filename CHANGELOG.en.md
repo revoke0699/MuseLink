@@ -6,6 +6,13 @@ This changelog tracks feature updates, security hardening, and bug fixes for Mus
 
 ## [Unreleased]
 
+### Added
+- **Add the Server edition (container gateway)**: Run a single `muselink-server` container inside your network to manage multiple Linux servers over SSH, with hosts, tokens, approvals, and logs handled in a browser admin console.
+  - Added the Tauri-free `muselink-server` binary (Cargo feature `server`; the desktop app is the default `desktop` feature), a `Dockerfile`, and `docker-compose.yml`; the container runs as a non-root user and is configured through `MUSELINK_*` environment variables.
+  - `/agent/v1` gains `GET /hosts`, and file and command endpoints select the target with `host`; files go through SFTP with resolved paths checked against the allowed directories, writes land in a temporary file before being renamed, and host public keys are pinned at registration.
+  - Commands are classified with Linux shell rules: read-only commands run automatically, other commands need approval in the admin console (with optional timed grants), and high-risk commands are confirmed one at a time; the remote process group is cleaned up on timeout or cancel.
+  - The admin console at `/admin/` uses password login (PBKDF2-HMAC-SHA256), HttpOnly session cookies, and CSRF checks; on first start the password is set with a one-time setup code from the container log.
+
 ## [v0.5.6] - 2026-12-07
 
 ### Fixed & Improved

@@ -14,7 +14,25 @@ pub(crate) fn spawn<F>(future: F)
 where
     F: Future<Output = ()> + Send + 'static,
 {
-    tokio::spawn(future);
+    handle().spawn(future);
+}
+
+/// 服务版的调用方不一定在 Tokio 线程上；没有当前运行时时退回进程级后备运行时。
+#[cfg(not(feature = "desktop"))]
+fn handle() -> tokio::runtime::Handle {
+    static FALLBACK: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    tokio::runtime::Handle::try_current().unwrap_or_else(|_| {
+        FALLBACK
+            .get_or_init(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()
+                    .expect("fallback runtime")
+            })
+            .handle()
+            .clone()
+    })
 }
 
 #[cfg(feature = "desktop")]
@@ -30,5 +48,5 @@ pub(crate) fn spawn_blocking<F>(task: F)
 where
     F: FnOnce() + Send + 'static,
 {
-    tokio::task::spawn_blocking(task);
+    handle().spawn_blocking(task);
 }
