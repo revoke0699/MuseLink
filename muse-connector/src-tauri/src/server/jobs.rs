@@ -390,6 +390,15 @@ impl Jobs {
             job.error = Some("denied by the administrator".into());
             return Ok(job.clone());
         }
+        if !gateway.tokens.may_exec(&job.token_id, &job.host) {
+            job.status = JobStatus::Denied;
+            job.finished_at = Some(now_iso());
+            job.error = Some("the token can no longer run commands on this host".into());
+            return Err((
+                409,
+                "the token can no longer run commands on this host".into(),
+            ));
+        }
         if grant_minutes.is_some_and(|m| m > 0) && job.tier != RiskTier::Normal {
             return Err((
                 400,

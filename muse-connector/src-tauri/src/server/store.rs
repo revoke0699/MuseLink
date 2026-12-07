@@ -399,6 +399,36 @@ impl TokenStore {
         Some(AgentPrincipal::from_record(&tokens[idx].record))
     }
 
+    /// 令牌当前是否仍可在该主机上执行命令。
+    pub(crate) fn may_exec(&self, id: &str, host: &str) -> bool {
+        self.tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|t| t.record.id == id)
+            .is_some_and(|t| {
+                t.record.enabled
+                    && t.record.scopes.exec
+                    && t.record.roots.as_ref().is_none_or(|h| h.contains(host))
+            })
+    }
+
+    /// 主机删除后收回限定到它的授权，避免同名新主机继承。
+    pub fn forget_host(&self, host: &str) -> Result<(), String> {
+        let mut tokens = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = tokens.clone();
+        let mut changed = false;
+        for item in &mut next {
+            if let Some(hosts) = item.record.roots.as_mut() {
+                changed |= hosts.remove(host);
+            }
+        }
+        if changed {
+            self.commit(&mut tokens, next)?;
+        }
+        Ok(())
+    }
+
     pub fn create(&self, draft: TokenDraft) -> Result<(TokenView, String), String> {
         let mut tokens = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
         if tokens.len() >= agent_tokens::MAX_AGENT_TOKENS {
