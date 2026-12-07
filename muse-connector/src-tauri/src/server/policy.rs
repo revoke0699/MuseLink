@@ -638,7 +638,12 @@ fn classify_words(words: &[String], piped: bool, acc: &mut Acc, depth: u8) -> bo
     };
     let cmd = base(first);
     let args = &words[idx + 1..];
-    let read_only = !had_assignment;
+    // 带路径的程序只有位于系统目录时才按名称判定为只读，避免同名自定义程序自动执行。
+    let trusted_program = match first.rsplit_once('/') {
+        None => true,
+        Some((dir, _)) => matches!(dir, "/bin" | "/usr/bin" | "/sbin" | "/usr/sbin"),
+    };
+    let read_only = !had_assignment && trusted_program;
 
     // 包装器：继续分级被包装的命令。
     match cmd {
@@ -989,6 +994,8 @@ mod tests {
     fn read_only_commands_are_auto_approved() {
         for cmd in [
             "ls -la /srv",
+            "/usr/bin/ls -la /srv",
+            "/bin/cat /etc/hostname",
             "df -h",
             "cat /etc/os-release | head -n 5",
             "ps aux | grep nginx | wc -l",
@@ -1013,6 +1020,9 @@ mod tests {
     fn mutating_commands_need_approval() {
         for cmd in [
             "touch /srv/app/x",
+            "./ls -la",
+            "/tmp/cat /etc/hostname",
+            "../bin/df -h",
             "mkdir -p /srv/app/new",
             "echo hi > /tmp/out.txt",
             "curl -fsS https://example.com",
