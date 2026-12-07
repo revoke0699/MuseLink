@@ -1,9 +1,10 @@
 //! `/admin/api`：网页管理后台接口。口令登录，会话 Cookie 仅限 `/admin`，写操作要求 CSRF 头。
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{ConnectInfo, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -27,7 +28,14 @@ const CSRF_HEADER: &str = "x-muselink-csrf";
 const SESSION_TTL: Duration = Duration::from_secs(12 * 3600);
 const MAX_SESSIONS: usize = 32;
 const MAX_FAILURES: u32 = 5;
+const MAX_THROTTLED_CLIENTS: usize = 4096;
 const LOCKOUT: Duration = Duration::from_secs(5 * 60);
+
+#[derive(Default)]
+struct Throttle {
+    failures: u32,
+    locked_until: Option<Instant>,
+}
 
 struct Session {
     csrf: String,
@@ -38,8 +46,8 @@ struct Session {
 struct SessionState {
     sessions: HashMap<[u8; 32], Session>,
     setup_code: Option<String>,
-    failures: u32,
-    locked_until: Option<Instant>,
+    /// 按客户端地址分别计数，单个来源的失败不会锁住其他来源。
+    throttle: HashMap<IpAddr, Throttle>,
 }
 
 pub(crate) struct Sessions {
@@ -68,32 +76,36 @@ impl Sessions {
     }
 
     /// 登录与初始化共用的失败节流；返回剩余锁定秒数。
-    fn throttled(&self) -> Option<u64> {
+    fn throttled(&self, ip: IpAddr) -> Option<u64> {
         let mut state = self.lock();
-        match state.locked_until {
-            Some(until) if until > Instant::now() => {
-                Some(until.duration_since(Instant::now()).as_secs().max(1))
-            }
+        let now = Instant::now();
+        match state.throttle.get(&ip).and_then(|t| t.locked_until) {
+            Some(until) if until > now => Some(until.duration_since(now).as_secs().max(1)),
             Some(_) => {
-                state.locked_until = None;
-                state.failures = 0;
+                state.throttle.remove(&ip);
                 None
             }
             None => None,
         }
     }
 
-    fn failure(&self) {
+    fn failure(&self, ip: IpAddr) {
         let mut state = self.lock();
-        state.failures += 1;
-        if state.failures >= MAX_FAILURES {
-            state.locked_until = Some(Instant::now() + LOCKOUT);
+        let now = Instant::now();
+        if state.throttle.len() >= MAX_THROTTLED_CLIENTS {
+            state
+                .throttle
+                .retain(|_, t| t.locked_until.is_some_and(|until| until > now));
+        }
+        let entry = state.throttle.entry(ip).or_default();
+        entry.failures += 1;
+        if entry.failures >= MAX_FAILURES {
+            entry.locked_until = Some(now + LOCKOUT);
         }
     }
 
     fn create(&self) -> (String, String) {
         let mut state = self.lock();
-        state.failures = 0;
         if state.sessions.len() >= MAX_SESSIONS
             && let Some(oldest) = state
                 .sessions
@@ -263,14 +275,19 @@ struct SetupBody {
     password: String,
 }
 
-async fn setup(State(gw): State<Gw>, headers: HeaderMap, Json(body): Json<SetupBody>) -> Response {
+async fn setup(
+    State(gw): State<Gw>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<SetupBody>,
+) -> Response {
     if !has_csrf_header(&headers) {
         return fail(403, "missing CSRF header");
     }
     if gw.admin.configured() {
         return fail(409, "the administrator password is already set");
     }
-    if let Some(secs) = gw.sessions.throttled() {
+    if let Some(secs) = gw.sessions.throttled(addr.ip()) {
         return fail(429, format!("too many attempts; retry in {secs}s"));
     }
     let expected = gw.sessions.setup_code().unwrap_or_default();
@@ -281,7 +298,7 @@ async fn setup(State(gw): State<Gw>, headers: HeaderMap, Json(body): Json<SetupB
             .unwrap_u8()
             != 1
     {
-        gw.sessions.failure();
+        gw.sessions.failure(addr.ip());
         return fail(403, "setup code is incorrect; see the container log");
     }
     if let Err(e) = gw.admin.set_password(&body.password) {
@@ -298,11 +315,16 @@ struct LoginBody {
     password: String,
 }
 
-async fn login(State(gw): State<Gw>, headers: HeaderMap, Json(body): Json<LoginBody>) -> Response {
+async fn login(
+    State(gw): State<Gw>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<LoginBody>,
+) -> Response {
     if !has_csrf_header(&headers) {
         return fail(403, "missing CSRF header");
     }
-    if let Some(secs) = gw.sessions.throttled() {
+    if let Some(secs) = gw.sessions.throttled(addr.ip()) {
         return fail(429, format!("too many attempts; retry in {secs}s"));
     }
     let gateway = gw.clone();
@@ -310,7 +332,7 @@ async fn login(State(gw): State<Gw>, headers: HeaderMap, Json(body): Json<LoginB
         .await
         .unwrap_or(false);
     if !verified {
-        gw.sessions.failure();
+        gw.sessions.failure(addr.ip());
         gw.runtime_log("warn", "administrator sign-in failed");
         return fail(401, "incorrect password");
     }
@@ -338,10 +360,11 @@ struct PasswordBody {
 
 async fn change_password(
     State(gw): State<Gw>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Json(body): Json<PasswordBody>,
 ) -> Response {
-    if let Some(secs) = gw.sessions.throttled() {
+    if let Some(secs) = gw.sessions.throttled(addr.ip()) {
         return fail(429, format!("too many attempts; retry in {secs}s"));
     }
     let gateway = gw.clone();
@@ -350,7 +373,7 @@ async fn change_password(
         .await
         .unwrap_or(false);
     if !verified {
-        gw.sessions.failure();
+        gw.sessions.failure(addr.ip());
         return fail(403, "current password is incorrect");
     }
     if let Err(e) = gw.admin.set_password(&body.new) {
@@ -446,6 +469,9 @@ async fn host_delete(State(gw): State<Gw>, Path(id): Path<String>) -> Response {
         Ok(()) => {
             gw.ssh.forget(&id).await;
             gw.jobs.drop_grants(None, Some(&id));
+            if let Err(e) = gw.tokens.forget_host(&id) {
+                gw.runtime_log("error", &format!("host {id} token cleanup failed: {e}"));
+            }
             gw.runtime_log("info", &format!("host {id} removed"));
             ok(json!({ "ok": true }))
         }
