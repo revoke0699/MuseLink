@@ -215,6 +215,14 @@ impl<'a> Remote<'a> {
         Ok((parent, target, exists))
     }
 
+    /// 父目录在校验后被替换（例如换成符号链接）时拒绝继续。
+    async fn parent_unchanged(&self, parent: &str) -> Result<(), FileError> {
+        match self.sftp.canonicalize(parent).await {
+            Ok(real) if real == parent => Ok(()),
+            _ => Err(FileError::Conflict("path changed; retry".into())),
+        }
+    }
+
     pub async fn list(&self, raw: &str, limit: usize) -> Result<Listing, FileError> {
         let path = self.resolve(raw).await?;
         let limit = limit.clamp(1, MAX_LIST_ENTRIES);
@@ -273,6 +281,10 @@ impl<'a> Remote<'a> {
             .await
             .map_err(io_err)?;
         let _ = file.shutdown().await;
+        // SFTP 无法按句柄核对对象，读取后复核路径仍解析到同一位置。
+        if self.resolve(raw).await.ok().as_deref() != Some(path.as_str()) {
+            return Err(FileError::Conflict("path changed; retry".into()));
+        }
         let eof = offset.saturating_add(buf.len() as u64) >= size;
         let bytes = buf.len();
         let (encoding, content) = match String::from_utf8(buf) {
@@ -347,25 +359,43 @@ impl<'a> Remote<'a> {
                 }
                 _ => {}
             }
+            self.parent_unchanged(&parent).await?;
+            if !exists {
+                // 标准改名不覆盖已有文件：目标被并发创建时失败，而不是替换它。
+                return self
+                    .sftp
+                    .rename(temp.as_str(), target.as_str())
+                    .await
+                    .map_err(|_| FileError::Conflict("path changed; retry".into()));
+            }
             match self.sftp.posix_rename(temp.as_str(), target.as_str()).await {
                 Ok(true) => Ok(()),
                 Ok(false) => {
-                    // 服务器不支持 posix-rename 扩展时退回标准改名（不能覆盖已有文件）。
-                    if exists {
-                        self.sftp
-                            .remove_file(target.as_str())
-                            .await
-                            .map_err(sftp_err)?;
-                    }
+                    // 服务器不支持 posix-rename 扩展：先把原文件移到备份名，发布失败时移回。
+                    let backup = format!("{temp}.bak");
                     self.sftp
-                        .rename(temp.as_str(), target.as_str())
+                        .rename(target.as_str(), backup.as_str())
                         .await
-                        .map_err(sftp_err)
+                        .map_err(sftp_err)?;
+                    match self.sftp.rename(temp.as_str(), target.as_str()).await {
+                        Ok(()) => {
+                            let _ = self.sftp.remove_file(backup.as_str()).await;
+                            Ok(())
+                        }
+                        Err(e) => {
+                            let _ = self.sftp.rename(backup.as_str(), target.as_str()).await;
+                            Err(sftp_err(e))
+                        }
+                    }
                 }
                 Err(e) => Err(sftp_err(e)),
             }
         }
         .await;
+        let result = match result {
+            Ok(()) => self.parent_unchanged(&parent).await,
+            other => other,
+        };
         if result.is_err() {
             let _ = self.sftp.remove_file(temp.as_str()).await;
         }
