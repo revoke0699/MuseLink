@@ -59,9 +59,15 @@ pub struct Gateway {
     pub audit: Audit,
     pub runtime: Audit,
     pub(crate) sessions: admin_api::Sessions,
+    /// 串行化「令牌授权到主机」与「删除主机」，两份存盘之间不留可被并发保存钻过的空隙。
+    scope: std::sync::Mutex<()>,
 }
 
 impl Gateway {
+    pub(crate) fn scope_lock(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.scope.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     pub fn open(config: ServerConfig) -> Result<Arc<Self>, String> {
         let data = &config.data_dir;
         store::ensure_private_dir(data)
@@ -87,6 +93,7 @@ impl Gateway {
             audit,
             runtime: Audit::runtime(data.join("logs").join("runtime.log")),
             sessions: admin_api::Sessions::new(!admin.configured()),
+            scope: std::sync::Mutex::new(()),
             admin,
             config,
         });

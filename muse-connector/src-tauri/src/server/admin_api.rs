@@ -472,26 +472,46 @@ async fn host_update(
 }
 
 async fn host_delete(State(gw): State<Gw>, Path(id): Path<String>) -> Response {
-    if gw.hosts.get(&id).is_none() {
-        return bad("host not found".into());
-    }
-    // 先收回令牌授权；失败则不删除主机，避免同名新主机被旧令牌继承。
-    let revoked = match gw.tokens.forget_host(&id) {
-        Ok(revoked) => revoked,
-        Err(e) => return bad(e),
-    };
-    match gw.hosts.delete(&id) {
-        Ok(()) => {
-            gw.ssh.forget(&id).await;
-            gw.jobs.drop_grants(None, Some(&id));
-            gw.runtime_log(
-                "info",
-                &format!("host {id} removed; {revoked} token(s) limited to it revoked"),
-            );
-            ok(json!({ "ok": true, "revoked_tokens": revoked }))
+    // 令牌授权与主机清单在同一把锁内一起变更：先收回令牌授权，主机清单保存失败就原样还回，
+    // 期间不会有新保存的令牌指向这台即将删除的主机。
+    let revoked = {
+        let _scope = gw.scope_lock();
+        if gw.hosts.get(&id).is_none() {
+            return bad("host not found".into());
         }
-        Err(e) => bad(e),
-    }
+        let undo = match gw.tokens.forget_host(&id) {
+            Ok(undo) => undo,
+            Err(e) => return bad(e),
+        };
+        let revoked = undo.revoked.len();
+        if let Err(e) = gw.hosts.delete(&id) {
+            if let Err(restore) = gw.tokens.restore_host(&id, undo) {
+                gw.runtime_log(
+                    "error",
+                    &format!("host {id} was not removed and its token scopes could not be restored: {restore}"),
+                );
+            }
+            return bad(e);
+        }
+        revoked
+    };
+    gw.ssh.forget(&id).await;
+    gw.jobs.drop_grants(None, Some(&id));
+    gw.runtime_log(
+        "info",
+        &format!("host {id} removed; {revoked} token(s) limited to it revoked"),
+    );
+    ok(json!({ "ok": true, "revoked_tokens": revoked }))
+}
+
+/// 令牌只能授权给当前存在的主机；调用方须持有 `scope_lock`。
+fn unknown_host(gw: &Gateway, draft: &TokenDraft) -> Option<String> {
+    draft
+        .hosts
+        .iter()
+        .flatten()
+        .find(|id| gw.hosts.get(id.trim()).is_none())
+        .map(|id| format!("host {} not found", id.trim()))
 }
 
 async fn host_test(State(gw): State<Gw>, Path(id): Path<String>) -> Response {
@@ -543,7 +563,14 @@ async fn tokens_list(State(gw): State<Gw>) -> Response {
 }
 
 async fn token_create(State(gw): State<Gw>, Json(draft): Json<TokenDraft>) -> Response {
-    match gw.tokens.create(draft) {
+    let created = {
+        let _scope = gw.scope_lock();
+        match unknown_host(&gw, &draft) {
+            Some(e) => Err(e),
+            None => gw.tokens.create(draft),
+        }
+    };
+    match created {
         Ok((token, secret)) => {
             gw.runtime_log("info", &format!("token {} created", token.id));
             ok(json!({ "token": token, "secret": secret }))
@@ -557,7 +584,14 @@ async fn token_update(
     Path(id): Path<String>,
     Json(draft): Json<TokenDraft>,
 ) -> Response {
-    match gw.tokens.update(&id, draft) {
+    let updated = {
+        let _scope = gw.scope_lock();
+        match unknown_host(&gw, &draft) {
+            Some(e) => Err(e),
+            None => gw.tokens.update(&id, draft),
+        }
+    };
+    match updated {
         Ok(token) => {
             gw.jobs.drop_grants(Some(&id), None);
             gw.runtime_log("info", &format!("token {id} updated"));

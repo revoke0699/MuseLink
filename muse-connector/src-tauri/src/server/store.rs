@@ -304,6 +304,13 @@ pub struct TokenDraft {
     pub enabled: bool,
 }
 
+/// `TokenStore::forget_host` 的结果：被吊销的令牌，以及被收窄授权的令牌 ID。
+#[derive(Default)]
+pub struct ForgottenHost {
+    pub(crate) revoked: Vec<LoadedAgentToken>,
+    trimmed: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct TokenView {
     pub id: String,
@@ -414,28 +421,48 @@ impl TokenStore {
     }
 
     /// 主机删除后收回限定到它的授权，避免同名新主机继承；只剩这台主机的令牌随之吊销，
-    /// 因为空授权列表不是合法的存盘记录。返回吊销的令牌数。
-    pub fn forget_host(&self, host: &str) -> Result<usize, String> {
+    /// 因为空授权列表不是合法的存盘记录。返回值可交给 `restore_host` 撤销。
+    pub fn forget_host(&self, host: &str) -> Result<ForgottenHost, String> {
         let mut tokens = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = tokens.clone();
-        let mut changed = false;
+        let mut undo = ForgottenHost::default();
         for item in &mut next {
-            if let Some(hosts) = item.record.roots.as_mut() {
-                changed |= hosts.remove(host);
+            if let Some(hosts) = item.record.roots.as_mut()
+                && hosts.remove(host)
+                && !hosts.is_empty()
+            {
+                undo.trimmed.push(item.record.id.clone());
             }
         }
-        let before = next.len();
-        next.retain(|t| {
-            t.record
-                .roots
-                .as_ref()
-                .is_none_or(|hosts| !hosts.is_empty())
-        });
-        let revoked = before - next.len();
-        if changed {
-            self.commit(&mut tokens, next)?;
+        let (kept, revoked) = next
+            .into_iter()
+            .partition(|t| t.record.roots.as_ref().is_none_or(|h| !h.is_empty()));
+        undo.revoked = revoked;
+        if !undo.trimmed.is_empty() || !undo.revoked.is_empty() {
+            self.commit(&mut tokens, kept)?;
         }
-        Ok(revoked)
+        Ok(undo)
+    }
+
+    /// 主机删除未能落盘时，把 `forget_host` 收回的授权原样还回去。
+    pub fn restore_host(&self, host: &str, undo: ForgottenHost) -> Result<(), String> {
+        if undo.trimmed.is_empty() && undo.revoked.is_empty() {
+            return Ok(());
+        }
+        let mut tokens = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = tokens.clone();
+        for item in &mut next {
+            if undo.trimmed.contains(&item.record.id)
+                && let Some(hosts) = item.record.roots.as_mut()
+            {
+                hosts.insert(host.to_owned());
+            }
+        }
+        for mut item in undo.revoked {
+            item.record.roots = Some(BTreeSet::from([host.to_owned()]));
+            next.push(item);
+        }
+        self.commit(&mut tokens, next)
     }
 
     pub fn create(&self, draft: TokenDraft) -> Result<(TokenView, String), String> {
@@ -679,8 +706,9 @@ mod tests {
         store.create(draft(Some(&["web-1"]))).unwrap();
         store.create(draft(Some(&["web-1", "db-1"]))).unwrap();
         store.create(draft(None)).unwrap();
-        assert_eq!(store.forget_host("web-1").unwrap(), 1);
-        let reopened = TokenStore::open(path).unwrap();
+        let undo = store.forget_host("web-1").unwrap();
+        assert_eq!(undo.revoked.len(), 1);
+        let reopened = TokenStore::open(path.clone()).unwrap();
         let hosts: Vec<_> = reopened.list().into_iter().map(|t| t.hosts).collect();
         assert_eq!(hosts.len(), 2);
         assert!(
@@ -688,6 +716,15 @@ mod tests {
                 .iter()
                 .all(|h| h.as_ref().is_none_or(|h| h.iter().all(|x| x != "web-1")))
         );
+        store.restore_host("web-1", undo).unwrap();
+        let restored = TokenStore::open(path).unwrap().list();
+        assert_eq!(restored.len(), 3);
+        let scoped = |t: &&TokenView| {
+            t.hosts
+                .as_ref()
+                .is_some_and(|h| h.iter().any(|x| x == "web-1"))
+        };
+        assert_eq!(restored.iter().filter(scoped).count(), 2);
         let _ = std::fs::remove_dir_all(dir);
     }
 
