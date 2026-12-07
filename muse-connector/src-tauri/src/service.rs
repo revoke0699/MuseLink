@@ -1265,7 +1265,7 @@ impl ServiceController {
                 self.status.send_modify(|_| {});
 
                 let controller = Arc::clone(self);
-                tauri::async_runtime::spawn(async move {
+                crate::rt::spawn(async move {
                     tokio::time::sleep(Duration::from_millis(SWITCH_APPLY_DELAY_MS)).await;
                     let result = controller.set_provider(target, true).await;
                     match &result {
@@ -1488,7 +1488,7 @@ impl ServiceController {
     }
     pub fn spawn_supervisor(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
-        tauri::async_runtime::spawn(async move {
+        crate::rt::spawn(async move {
             loop {
                 let Some(controller) = weak.upgrade() else {
                     break;
@@ -2716,7 +2716,7 @@ impl ServiceController {
 
     pub fn prewarm_file_search(&self) {
         let access = self.access.clone();
-        tauri::async_runtime::spawn_blocking(move || access.prewarm_search());
+        crate::rt::spawn_blocking(move || access.prewarm_search());
     }
     pub async fn suspend_for_update(&self) -> Result<(), String> {
         self.connection_switch.abort_pending("suspended for update");
