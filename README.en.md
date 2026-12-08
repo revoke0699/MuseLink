@@ -232,11 +232,12 @@ Open `http://127.0.0.1:18790/admin/`, set the administrator password with the se
 3. Under Tokens, create a dedicated token per Muse, optionally limited to certain hosts and permissions; give Muse the endpoint `<gateway address>/agent/v1` and the token.
 4. Commands sent by Muse show up under Approvals: read-only commands run automatically, other commands need approval, and high-risk commands are confirmed one at a time.
 
-**Configuration:** `MUSELINK_LISTEN` (default `0.0.0.0:18790`), `MUSELINK_DATA_DIR` (default `/data`), `MUSELINK_WEB_DIR`, `MUSELINK_COOKIE_SECURE` (set to `1` when served over HTTPS), `MUSELINK_ADMIN_PASSWORD` (optional, sets the password on first start). The data volume holds the host list, token hashes, password hash, gateway key, and logs.
+**Configuration:** `MUSELINK_LISTEN` (default `0.0.0.0:18790`), `MUSELINK_DATA_DIR` (default `/data`), `MUSELINK_WEB_DIR`, `MUSELINK_COOKIE_SECURE` (set to `1` when served over HTTPS), `MUSELINK_ADMIN_PASSWORD` (optional, sets the password on first start), `MUSELINK_TAILSCALE_HOSTNAME` (name of the built-in Tailscale node, default `muselink`), `MUSELINK_ENTRY_PORT` (loopback port that external access forwards to, default `18791`). The data volume holds the host list, token hashes, password hash, gateway key, the external access sign-in state and tunnel token, and logs.
 
 **Boundaries:**
 
-- The image bundles neither Tailscale nor Cloudflare and does not terminate TLS. The example binds to `127.0.0.1` only; expose it through an HTTPS reverse proxy or your own tunnel.
+- The image bundles Tailscale and cloudflared, so no reverse proxy is needed outside the container: under Settings → External access, pick one of Tailscale Funnel (public internet), Tailscale Serve (inside your Tailscale network only), or a Cloudflare named tunnel (public internet) and enable it. Tailscale signs in with a link or a one-time auth key; Cloudflare takes the tunnel token and public hostname, and the hostname's service in Cloudflare must be set to `http://127.0.0.1:18791`.
+- External access forwards `/agent/v1` only; the admin console is never exposed through it, and the example binds the console port to `127.0.0.1`. It runs as non-root without extra privileges and needs neither `NET_ADMIN` nor `/dev/net/tun`.
 - Commands run on the target host with the privileges of that SSH account and are not sandboxed; allowed directories restrict the file endpoints only, not commands. Create a dedicated restricted account for MuseLink instead of using root.
 - The host public key is pinned when the host is registered, and a mismatch is refused. Files go through SFTP, resolved paths must stay inside the allowed directories, and writes land in a temporary file before being renamed.
 - Target hosts are currently Linux / POSIX shell.

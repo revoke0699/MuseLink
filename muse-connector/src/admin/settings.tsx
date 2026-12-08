@@ -6,7 +6,8 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/feedback";
 import { useLanguage } from "@/lib/i18n";
-import { api, errorText, type Overview } from "./api";
+import { api, errorText, usePoll, type EntryView, type Overview } from "./api";
+import EntryCard from "./entry";
 import { CopyButton } from "./shared";
 
 export default function Settings({ overview }: { overview: Overview | null }) {
@@ -32,6 +33,7 @@ export default function Settings({ overview }: { overview: Overview | null }) {
       setBusy(false);
     }
   };
+  const entry = usePoll<EntryView>("/entry", 3000);
   const agentUrl = `${window.location.origin}/agent/v1`;
   return <div className="page-stack">
     <Card>
@@ -44,7 +46,7 @@ export default function Settings({ overview }: { overview: Overview | null }) {
           <code className="min-w-0 flex-1 rounded-md border bg-muted/40 p-3 font-mono text-xs break-all">{agentUrl}</code>
           <CopyButton text={agentUrl} label={t("复制地址")} />
         </div>
-        <Notice title={t("对外访问请使用 HTTPS")} tone="warning">{t("容器本身只提供 HTTP。请放在反向代理、Tailscale 或 Cloudflare Tunnel 之后，不要把端口直接暴露到公网。")}</Notice>
+        <Notice title={t("对外访问请使用 HTTPS")} tone="warning">{t("容器本身只提供 HTTP。需要从外部访问时，请启用下方的对外入口，不要把端口直接暴露到公网。")}</Notice>
         <dl className="detail-grid">
           <div><dt className="text-muted-foreground">{t("监听地址")}</dt><dd className="font-mono text-xs">{overview?.listen ?? "…"}</dd></div>
           <div><dt className="text-muted-foreground">{t("版本")}</dt><dd className="font-mono text-xs">{overview ? `v${overview.version}` : "…"}</dd></div>
@@ -52,6 +54,7 @@ export default function Settings({ overview }: { overview: Overview | null }) {
         </dl>
       </CardContent>
     </Card>
+    <EntryCard entry={entry.data} reload={entry.reload} />
     <Card>
       <CardHeader>
         <CardTitle>{t("修改管理员口令")}</CardTitle>

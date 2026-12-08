@@ -206,6 +206,8 @@ pub(crate) fn router(gateway: Gw) -> Router {
         .route("/grants/{id}", delete(grant_revoke))
         .route("/jobs/{id}/cancel", post(job_cancel))
         .route("/logs", get(logs))
+        .route("/entry", get(entry_get).put(entry_put))
+        .route("/entry/tailscale/logout", post(entry_tailscale_logout))
         .layer(middleware::from_fn_with_state(
             gateway.clone(),
             require_session,
@@ -406,6 +408,33 @@ async fn overview(State(gw): State<Gw>) -> Response {
         "pending": gw.jobs.pending().len(),
         "grants": gw.jobs.grants().len(),
     }))
+}
+
+async fn entry_get(State(gw): State<Gw>) -> Response {
+    ok(gw.entry.view())
+}
+
+async fn entry_put(State(gw): State<Gw>, Json(body): Json<super::entry::EntryUpdate>) -> Response {
+    if let Err(e) = gw.entry.save(&body) {
+        return fail(400, e);
+    }
+    gw.runtime_log(
+        "info",
+        &format!(
+            "entry settings changed: enabled={} kind={:?}",
+            body.enabled, body.kind
+        ),
+    );
+    gw.entry.apply(body.tailscale_auth_key).await;
+    ok(gw.entry.view())
+}
+
+async fn entry_tailscale_logout(State(gw): State<Gw>) -> Response {
+    if let Err(e) = gw.entry.logout_tailscale().await {
+        return fail(502, e);
+    }
+    gw.runtime_log("info", "entry: signed out of Tailscale");
+    ok(gw.entry.view())
 }
 
 fn host_json(host: &super::store::HostRecord) -> Value {

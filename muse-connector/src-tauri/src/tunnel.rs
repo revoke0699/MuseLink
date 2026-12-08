@@ -197,8 +197,23 @@ pub fn discover_executable(name: &str) -> Option<PathBuf> {
     }
     candidates.into_iter().find(|p| p.is_file())
 }
+/// 服务版自带的 tailscaled 使用数据目录内的套接字；设置后每次调用 tailscale CLI 都指向它。
+static TAILSCALE_SOCKET: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+#[cfg(feature = "server")]
+pub(crate) fn use_tailscale_socket(path: PathBuf) {
+    let _ = TAILSCALE_SOCKET.set(path);
+}
+
 pub fn command(exe: &std::path::Path) -> Command {
     let mut native = std::process::Command::new(exe);
+    if let Some(socket) = TAILSCALE_SOCKET.get()
+        && exe.file_stem().is_some_and(|name| name == "tailscale")
+    {
+        let mut flag = std::ffi::OsString::from("--socket=");
+        flag.push(socket);
+        native.arg(flag);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -676,6 +691,8 @@ pub struct TunnelManager {
     usage: TunnelUse,
     port: u16,
     current: ProviderSettings,
+    /// 传给 cloudflared 子进程的环境变量（服务版用它传入隧道令牌，不经命令行）。
+    child_env: Vec<(String, String)>,
     /// Last relocation (the configured port a start moved away from),
     /// kept until the tunnel stops, so observe() can state it.
     relocated_from: Option<u16>,
@@ -695,8 +712,13 @@ impl TunnelManager {
             usage: TunnelUse::Idle,
             port: 0,
             current: ProviderSettings::default(),
+            child_env: Vec::new(),
             relocated_from: None,
         }
+    }
+    #[cfg(feature = "server")]
+    pub(crate) fn set_child_env(&mut self, env: Vec<(String, String)>) {
+        self.child_env = env;
     }
     fn owner_path(&self) -> PathBuf {
         self.profile.home.join("tunnel-owner-v2.json")
@@ -911,6 +933,7 @@ impl TunnelManager {
             "run",
             &settings.tunnel_id,
         ]);
+        cmd.envs(self.child_env.iter().map(|(k, v)| (k, v)));
         cmd.stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| {

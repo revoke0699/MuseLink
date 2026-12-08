@@ -5,7 +5,8 @@ services:
     build: .
     image: muselink-server
     restart: unless-stopped
-    # 默认只绑定本机回环。对外访问请经 HTTPS 反向代理、Tailscale 或 Cloudflare Tunnel 转发到此端口。
+    # 管理后台默认只绑定本机回环。Muse 从外部访问时，在后台「设置 → 对外入口」启用
+    # 内置的 Tailscale Funnel / Serve 或 Cloudflare 隧道即可，不需要再映射端口或外接反代。
     ports:
       - "127.0.0.1:18790:18790"
     environment:
@@ -14,8 +15,10 @@ services:
       # 可选：首次启动时直接设定管理员口令（至少 10 个字符）。
       # 不设置时，容器日志会打印一次性初始化码，在网页上设定口令。
       # MUSELINK_ADMIN_PASSWORD: ""
+      # 可选：内置 Tailscale 节点在你的网络里显示的名字，默认 muselink。
+      # MUSELINK_TAILSCALE_HOSTNAME: "muselink"
     volumes:
-      # 主机清单、令牌哈希、管理员口令哈希、网关 SSH 密钥与日志。
+      # 主机清单、令牌哈希、管理员口令哈希、网关 SSH 密钥、对外入口的登录状态与日志。
       - muselink-data:/data
       # 可选：为个别主机使用自备私钥时只读挂载，文件需对 UID 10001 可读。
       # - ./keys:/keys:ro

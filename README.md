@@ -232,11 +232,12 @@ docker compose logs muselink   # 首次启动会打印一次性初始化码
 3. 在「令牌」为每个 Muse 创建专用令牌，可限定主机和权限；把接入地址 `<网关地址>/agent/v1` 和令牌交给 Muse。
 4. Muse 发来的命令出现在「审批」中：只读命令自动执行，其余命令需要批准，高风险命令每次单独确认。
 
-**配置：** `MUSELINK_LISTEN`（默认 `0.0.0.0:18790`）、`MUSELINK_DATA_DIR`（默认 `/data`）、`MUSELINK_WEB_DIR`、`MUSELINK_COOKIE_SECURE`（经 HTTPS 访问时设为 `1`）、`MUSELINK_ADMIN_PASSWORD`（可选，首次启动时直接设定口令）。数据卷保存主机清单、令牌哈希、口令哈希、网关密钥和日志。
+**配置：** `MUSELINK_LISTEN`（默认 `0.0.0.0:18790`）、`MUSELINK_DATA_DIR`（默认 `/data`）、`MUSELINK_WEB_DIR`、`MUSELINK_COOKIE_SECURE`（经 HTTPS 访问时设为 `1`）、`MUSELINK_ADMIN_PASSWORD`（可选，首次启动时直接设定口令）、`MUSELINK_TAILSCALE_HOSTNAME`（内置 Tailscale 节点的名字，默认 `muselink`）、`MUSELINK_ENTRY_PORT`（对外入口转发到的回环端口，默认 `18791`）。数据卷保存主机清单、令牌哈希、口令哈希、网关密钥、对外入口的登录状态与隧道令牌，以及日志。
 
 **边界：**
 
-- 镜像不内置 Tailscale 或 Cloudflare，也不提供 TLS。示例只绑定 `127.0.0.1`；对外访问请经 HTTPS 反向代理或自有隧道转发。
+- 镜像内置 Tailscale 与 cloudflared，不需要在容器外另接反向代理：在后台「设置 → 对外入口」选择 Tailscale Funnel（公网）、Tailscale Serve（仅 Tailscale 网络内）或 Cloudflare 命名隧道（公网）其中一种并启用。Tailscale 用登录链接或一次性授权密钥登录；Cloudflare 填隧道令牌和公开域名，并在 Cloudflare 里把该域名的服务地址设为 `http://127.0.0.1:18791`。
+- 对外入口只转发 `/agent/v1`，管理后台不会经它对外开放；示例中后台端口只绑定 `127.0.0.1`。入口以非 root、无额外权限的方式运行，不需要 `NET_ADMIN` 或 `/dev/net/tun`。
 - 命令以该 SSH 账户的权限在目标主机上执行，没有沙箱；「允许访问的目录」只约束文件接口，不约束命令。请为 MuseLink 单独建受限账户，不要使用 root。
 - 主机公钥在登记时固定，之后不一致即拒绝连接。文件经 SFTP 读写，路径解析后必须仍在允许目录内，写入先落临时文件再重命名。
 - 目标主机目前面向 Linux / POSIX shell。

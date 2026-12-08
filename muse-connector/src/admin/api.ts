@@ -26,6 +26,15 @@ export interface Overview {
   version: string; listen: string; public_key: string; key_path: string;
   hosts: number; hosts_enabled: number; tokens: number; tokens_enabled: number; pending: number; grants: number;
 }
+export type EntryKind = "tailscale" | "tailscale_serve" | "cloudflare_named";
+export interface EntryView {
+  config: { enabled: boolean; kind: EntryKind; https_port: number; hostname: string };
+  status: {
+    state: "off" | "starting" | "online" | "waiting" | "login_required" | "error" | "unavailable";
+    url: string | null; note: string; auth_url: string | null; diagnostic: string | null;
+  };
+  has_cloudflare_token: boolean; tailscale_available: boolean; cloudflared_available: boolean; port: number;
+}
 export interface Session { configured: boolean; authenticated: boolean; csrf: string | null; version: string }
 export interface Probe { host_key: string; fingerprint: string; algorithm: string }
 export interface HostTest { ok: boolean; identity?: string; error?: string; roots?: { path: string; ok: boolean }[] }

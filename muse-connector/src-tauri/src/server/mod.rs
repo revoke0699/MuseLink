@@ -1,6 +1,7 @@
 //! 无界面 SSH 网关：一个容器经 SSH/SFTP 管理多台内网服务器。
 pub(crate) mod admin_api;
 pub(crate) mod agent_api;
+pub(crate) mod entry;
 pub(crate) mod files;
 pub(crate) mod jobs;
 pub(crate) mod policy;
@@ -17,6 +18,7 @@ use axum::Router;
 use crate::core::audit::Audit;
 
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:18790";
+pub const DEFAULT_ENTRY_PORT: u16 = 18791;
 
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -26,6 +28,10 @@ pub struct ServerConfig {
     pub cookie_secure: bool,
     /// 首次启动时用它初始化管理员口令；已初始化后忽略。
     pub bootstrap_password: Option<String>,
+    /// 只提供 `/agent/v1` 的回环端口，内置对外入口转发到这里。
+    pub entry_port: u16,
+    /// 内置 Tailscale 节点在 tailnet 里的名字。
+    pub tailscale_hostname: String,
 }
 
 impl ServerConfig {
@@ -45,6 +51,16 @@ impl ServerConfig {
             cookie_secure: var("MUSELINK_COOKIE_SECURE")
                 .is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes")),
             bootstrap_password: var("MUSELINK_ADMIN_PASSWORD"),
+            entry_port: match var("MUSELINK_ENTRY_PORT") {
+                Some(port) => port
+                    .parse()
+                    .ok()
+                    .filter(|p| *p != 0)
+                    .ok_or_else(|| format!("MUSELINK_ENTRY_PORT is not a valid port: {port}"))?,
+                None => DEFAULT_ENTRY_PORT,
+            },
+            tailscale_hostname: var("MUSELINK_TAILSCALE_HOSTNAME")
+                .unwrap_or_else(|| "muselink".into()),
         })
     }
 }
@@ -56,6 +72,7 @@ pub struct Gateway {
     pub admin: store::AdminStore,
     pub ssh: ssh::SshPool,
     pub jobs: jobs::Jobs,
+    pub entry: Arc<entry::Entry>,
     pub audit: Audit,
     pub runtime: Audit,
     pub(crate) sessions: admin_api::Sessions,
@@ -90,6 +107,11 @@ impl Gateway {
                 .map_err(|e| io("tokens", e))?,
             ssh: ssh::SshPool::open(&data.join("keys"))?,
             jobs: jobs::Jobs::default(),
+            entry: entry::Entry::open(
+                data.join("entry"),
+                config.entry_port,
+                config.tailscale_hostname.clone(),
+            )?,
             audit,
             runtime: Audit::runtime(data.join("logs").join("runtime.log")),
             sessions: admin_api::Sessions::new(!admin.configured()),
@@ -109,6 +131,11 @@ impl Gateway {
             .nest("/agent/v1", agent_api::router(self.clone()))
             .nest("/admin/api", admin_api::router(self.clone()))
             .merge(web::router(self.clone()))
+    }
+
+    /// 对外入口只转发到这个路由：没有管理后台，也没有管理接口。
+    pub fn entry_router(self: &Arc<Self>) -> Router {
+        Router::new().nest("/agent/v1", agent_api::router(self.clone()))
     }
 }
 
@@ -130,10 +157,21 @@ pub async fn run(config: ServerConfig) -> Result<(), String> {
         "info",
         &format!("server started on {}", gateway.config.listen),
     );
+    let entry_addr = SocketAddr::from(([127, 0, 0, 1], gateway.entry.port()));
+    let entry_listener = tokio::net::TcpListener::bind(entry_addr)
+        .await
+        .map_err(|e| format!("cannot listen on {entry_addr}: {e}"))?;
+    let entry_app = gateway
+        .entry_router()
+        .into_make_service_with_connect_info::<SocketAddr>();
+    tokio::spawn(async move {
+        let _ = axum::serve(entry_listener, entry_app).await;
+    });
+    entry::supervise(gateway.entry.clone());
     let app = gateway
         .router()
         .into_make_service_with_connect_info::<SocketAddr>();
-    axum::serve(listener, app)
+    let served = axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let ctrl_c = tokio::signal::ctrl_c();
             #[cfg(unix)]
@@ -147,5 +185,7 @@ pub async fn run(config: ServerConfig) -> Result<(), String> {
             let _ = ctrl_c.await;
         })
         .await
-        .map_err(|e| format!("server error: {e}"))
+        .map_err(|e| format!("server error: {e}"));
+    gateway.entry.shutdown().await;
+    served
 }

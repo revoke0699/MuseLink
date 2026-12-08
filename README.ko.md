@@ -232,11 +232,12 @@ docker compose logs muselink   # 처음 시작할 때 일회용 초기화 코드
 3. "토큰"에서 Muse마다 전용 토큰을 만듭니다. 사용할 수 있는 호스트와 권한을 제한할 수 있습니다. 접속 주소 `<게이트웨이 주소>/agent/v1`과 토큰을 Muse에 전달합니다.
 4. Muse가 보낸 명령은 "승인"에 표시됩니다. 읽기 전용 명령은 자동으로 실행되고, 그 밖의 명령은 승인이 필요하며, 고위험 명령은 매번 개별적으로 확인합니다.
 
-**설정:** `MUSELINK_LISTEN`(기본값 `0.0.0.0:18790`), `MUSELINK_DATA_DIR`(기본값 `/data`), `MUSELINK_WEB_DIR`, `MUSELINK_COOKIE_SECURE`(HTTPS로 접속할 때 `1`), `MUSELINK_ADMIN_PASSWORD`(선택 사항. 처음 시작할 때 비밀번호를 설정합니다). 데이터 볼륨에는 호스트 목록, 토큰 해시, 비밀번호 해시, 게이트웨이 키, 로그가 저장됩니다.
+**설정:** `MUSELINK_LISTEN`(기본값 `0.0.0.0:18790`), `MUSELINK_DATA_DIR`(기본값 `/data`), `MUSELINK_WEB_DIR`, `MUSELINK_COOKIE_SECURE`(HTTPS로 접속할 때 `1`), `MUSELINK_ADMIN_PASSWORD`(선택 사항. 처음 시작할 때 비밀번호를 설정합니다), `MUSELINK_TAILSCALE_HOSTNAME`(내장 Tailscale 노드의 이름, 기본값 `muselink`), `MUSELINK_ENTRY_PORT`(외부 접속이 전달되는 루프백 포트, 기본값 `18791`). 데이터 볼륨에는 호스트 목록, 토큰 해시, 비밀번호 해시, 게이트웨이 키, 외부 접속의 로그인 상태와 터널 토큰, 로그가 저장됩니다.
 
 **경계:**
 
-- 이미지에는 Tailscale이나 Cloudflare가 포함되어 있지 않으며 TLS도 제공하지 않습니다. 예제는 `127.0.0.1`에만 바인딩합니다. 외부에서는 HTTPS 리버스 프록시나 직접 구성한 터널을 거쳐 접속하세요.
+- 이미지에 Tailscale과 cloudflared가 포함되어 있어 컨테이너 밖에 리버스 프록시를 따로 둘 필요가 없습니다. 관리 콘솔의 "설정 → 외부 접속"에서 Tailscale Funnel(공용 인터넷), Tailscale Serve(Tailscale 네트워크 내부 전용), Cloudflare 명명된 터널(공용 인터넷) 중 하나를 골라 사용하세요. Tailscale은 링크나 일회용 인증 키로 로그인합니다. Cloudflare는 터널 토큰과 공개 호스트 이름을 입력하고, Cloudflare에서 해당 호스트 이름의 서비스 주소를 `http://127.0.0.1:18791`로 설정합니다.
+- 외부 접속은 `/agent/v1`만 전달하며 관리 콘솔은 공개되지 않습니다. 예제에서는 관리 콘솔 포트를 `127.0.0.1`에만 바인딩합니다. 비 root, 추가 권한 없이 실행되며 `NET_ADMIN`이나 `/dev/net/tun`이 필요하지 않습니다.
 - 명령은 대상 호스트에서 해당 SSH 계정의 권한으로 실행되며 샌드박스가 없습니다. 허용 디렉터리는 파일 엔드포인트만 제한하고 명령은 제한하지 않습니다. root 대신 MuseLink 전용 제한 계정을 만들어 사용하세요.
 - 호스트 공개 키는 등록할 때 고정되며, 일치하지 않으면 연결을 거부합니다. 파일은 SFTP로 읽고 쓰며, 해석된 경로가 허용 디렉터리 안에 있어야 하고, 쓰기는 임시 파일에 저장한 뒤 이름을 바꿉니다.
 - 대상 호스트는 현재 Linux / POSIX 셸입니다.
