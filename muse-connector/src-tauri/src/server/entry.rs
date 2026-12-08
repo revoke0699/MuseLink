@@ -81,6 +81,8 @@ impl EntryStatus {
 struct Inner {
     tunnel: TunnelManager,
     tailscaled: Option<Child>,
+    /// tailscaled 刚启动，节点状态里可能留有上次进程的映射。
+    fresh: bool,
     active: bool,
 }
 
@@ -128,6 +130,7 @@ impl Entry {
             inner: tokio::sync::Mutex::new(Inner {
                 tunnel: TunnelManager::new(Self::profile(&dir)),
                 tailscaled: None,
+                fresh: false,
                 active: false,
             }),
             status: Mutex::new(EntryStatus::new("off", "")),
@@ -284,6 +287,17 @@ impl Entry {
             Ok(observation) => {
                 // 映射消失或 cloudflared 退出：下一轮重新建立。
                 inner.active = observation.configured;
+                // 节点密钥过期时映射还在，但需要重新登录：下一轮走登录流程并给出链接。
+                if config.kind.is_tailscale()
+                    && !observation.online
+                    && self
+                        .node_status()
+                        .await
+                        .is_ok_and(|node| node["BackendState"] != "Running")
+                {
+                    inner.active = false;
+                    return;
+                }
                 self.observed(&observation);
             }
             Err(e) => self.set_status(EntryStatus::new("error", e)),
@@ -434,6 +448,12 @@ impl Entry {
             });
             return Ok(None);
         }
+        if inner.fresh {
+            // 上次进程可能在切换渠道途中退出，留下旧的（例如公网）映射；先清空再按当前设置建立。
+            self.tailscale(&["serve", "reset"], Duration::from_secs(15))
+                .await?;
+            inner.fresh = false;
+        }
         let settings = self.settings(config, String::new());
         inner.tunnel.adopt_pending_owner(&settings, self.port);
         inner
@@ -468,6 +488,7 @@ impl Entry {
             cmd.spawn()
                 .map_err(|e| format!("tailscaled failed to start: {e}"))?,
         );
+        inner.fresh = true;
         for _ in 0..50 {
             tokio::time::sleep(Duration::from_millis(200)).await;
             if self.node_status().await.is_ok() {
